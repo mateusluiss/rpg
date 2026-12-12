@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Visão do Mestre</title>
+<style>
+  :root{--fundo:#14110f;--painel:#201b17;--borda:#3a312a;--texto:#eee6d8;--suave:#a2968a;--ouro:#d4a24c}
+  *{box-sizing:border-box}
+  [hidden]{display:none!important}
+  body{margin:0;background:var(--fundo);color:var(--texto);font-family:Georgia,serif;min-height:100vh}
+  h1,h2{color:var(--ouro);margin:0}
+  button,input{font:inherit;border-radius:8px;border:1px solid var(--borda);padding:10px 16px}
+  button{background:var(--painel);color:var(--texto);cursor:pointer}
+  button:hover{border-color:var(--ouro)}
+  button.principal{background:var(--ouro);color:#1b1408;border-color:var(--ouro);font-weight:bold}
+  input{background:#0f0d0b;color:var(--texto)}
+  .suave{color:var(--suave)}
+
+  #inicio{max-width:420px;margin:0 auto;padding:10vh 20px;display:grid;gap:18px;text-align:center}
+  .cartao{background:var(--painel);border:1px solid var(--borda);border-radius:12px;padding:20px;display:grid;gap:12px}
+  #codigoEntrada{text-transform:uppercase;text-align:center;letter-spacing:4px}
+  #aviso{color:#e58b7b;min-height:1.4em}
+
+  #mestre{max-width:1100px;margin:0 auto;padding:20px}
+  header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:16px}
+  #codigoSala{font-family:monospace;font-size:1.6rem;letter-spacing:4px;color:var(--ouro)}
+  .barra{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  #previa{aspect-ratio:16/9;max-width:560px;width:100%;margin:0 auto 20px;background:#000;border:2px solid var(--borda);border-radius:10px;display:grid;place-items:center;overflow:hidden}
+  #previa img{width:100%;height:100%;object-fit:contain}
+  #galeria{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-top:12px}
+  .item{position:relative}
+  .item>button:first-child{width:100%;padding:6px;display:grid;gap:6px}
+  .item img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:4px}
+  .item.ativa>button:first-child{border:2px solid var(--ouro);box-shadow:0 0 14px #d4a24c66}
+  .remover{position:absolute;top:10px;right:10px;padding:2px 9px;background:#000c}
+
+  #jogador{position:fixed;inset:0;background:#000;display:grid;place-items:center}
+  #tela{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity var(--fade,800ms) ease}
+  #tela.visivel{opacity:1}
+  #status{position:absolute;left:12px;bottom:12px;background:#000b;padding:6px 12px;border-radius:8px;color:var(--suave)}
+  #telaCheia{position:absolute;right:12px;bottom:12px;opacity:.6}
+  #jogador:fullscreen #telaCheia,#jogador:fullscreen #status.ok{display:none}
+</style>
+</head>
+<body>
+
+<section id="inicio">
+  <h1>Visão do Mestre</h1>
+  <p class="suave">O mestre escolhe a cena. A mesa toda vê.</p>
+  <div class="cartao">
+    <h2>Sou o mestre</h2>
+    <button class="principal" id="criar">Criar sala</button>
+  </div>
+  <form class="cartao" id="formEntrar">
+    <h2>Sou jogador</h2>
+    <input id="codigoEntrada" maxlength="6" placeholder="CÓDIGO" autocomplete="off" aria-label="Código da sala">
+    <button>Entrar na sala</button>
+  </form>
+  <div id="aviso" role="alert"></div>
+</section>
+
+<section id="mestre" hidden>
+  <header>
+    <div><div class="suave">Código da sala</div><div id="codigoSala">......</div></div>
+    <div class="barra">
+      <span class="suave" id="contador">Conectando...</span>
+      <button id="copiar">Copiar link para jogadores</button>
+    </div>
+  </header>
+  <div id="previa"><span class="suave">Tela apagada</span></div>
+  <div class="barra">
+    <button class="principal" id="adicionar">Adicionar imagens</button>
+    <button id="apagar">Apagar a tela</button>
+    <input type="file" id="arquivos" accept="image/*" multiple hidden>
+  </div>
+  <div id="galeria"></div>
+</section>
+
+<section id="jogador" hidden>
+  <img id="tela" alt="Cena mostrada pelo mestre">
+  <div id="status">Conectando...</div>
+  <button id="telaCheia">Tela cheia</button>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const PREFIXO = 'visao-rpg-';
+const LETRAS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const opcoes = window.PEER_OPTIONS || {};
+
+/* ---------- Imagens de teste (desenhadas em SVG) ---------- */
+const svg = (nome, corpo) => ({
+  id: 'base-' + nome, nome, fixa: true,
+  blob: new Blob([`<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">${corpo}<text x="800" y="850" text-anchor="middle" font-family="Georgia" font-size="56" fill="#fff" opacity=".85">${nome}</text></svg>`], {type:'image/svg+xml'})
+});
+const fundo = c => `<rect width="1600" height="900" fill="${c}"/>`;
+const pinheiro = (x,y,s,c) => `<path d="M${x} ${y-300*s}L${x+110*s} ${y}H${x-110*s}Z" fill="${c}"/>`;
+const BASE = [
+  svg('Floresta', fundo('#132a2a') + '<circle cx="1250" cy="180" r="90" fill="#f1ead0"/>'
+    + [80,300,520,760,990,1210,1450].map(x=>pinheiro(x,650,1,'#1f4636')).join('')
+    + [180,430,660,880,1100,1340,1560].map(x=>pinheiro(x,800,1.4,'#0c1f18')).join('')),
+  svg('Taverna', fundo('#3b2416') + '<rect y="620" width="1600" height="280" fill="#241409"/><rect x="560" y="250" width="480" height="370" rx="220" fill="#1a0d06"/><path d="M700 620Q680 480 790 390Q790 480 850 460Q960 530 900 620Z" fill="#f08a24"/><path d="M760 620Q760 540 820 500Q880 570 850 620Z" fill="#ffd35a"/><rect x="120" y="560" width="300" height="40" fill="#7a4a26"/><rect x="1180" y="560" width="300" height="40" fill="#7a4a26"/>'),
+  svg('Masmorra', fundo('#22232a') + '<path d="M500 900V420Q800 80 1100 420V900Z" fill="#07070a"/><path d="M560 900V450Q800 180 1040 450V900" fill="none" stroke="#555866" stroke-width="30"/>'
+    + [340,1260].map(x=>`<circle cx="${x}" cy="380" r="90" fill="#f08a24" opacity=".25"/><rect x="${x-10}" y="400" width="20" height="110" fill="#6b4a2a"/><ellipse cx="${x}" cy="375" rx="26" ry="45" fill="#ffb43a"/>`).join('')),
+  svg('Mapa', fundo('#d9c08c') + '<path d="M180 250Q420 80 700 200T1300 180Q1500 380 1350 620T850 720Q520 800 300 640T180 250Z" fill="#b9a066" stroke="#5a4525" stroke-width="8"/><path d="M360 560Q560 330 780 470T1190 300" fill="none" stroke="#8b2f20" stroke-width="12" stroke-dasharray="28 24"/><path d="M1160 270l60 60m0-60l-60 60" stroke="#8b2f20" stroke-width="18"/>')
+];
+
+/* ---------- Armazenamento das imagens do mestre (neste navegador) ---------- */
+function banco(modo, acao){
+  return new Promise((ok, erro) => {
+    const abrir = indexedDB.open('visao-rpg', 1);
+    abrir.onupgradeneeded = () => abrir.result.createObjectStore('imagens', {keyPath:'id'});
+    abrir.onerror = () => erro(abrir.error);
+    abrir.onsuccess = () => {
+      const db = abrir.result, tx = db.transaction('imagens', modo);
+      const pedido = acao(tx.objectStore('imagens'));
+      tx.oncomplete = () => { db.close(); ok(pedido.result); };
+      tx.onerror = tx.onabort = () => { db.close(); erro(tx.error); };
+    };
+  });
+}
+
+/* ---------- Mestre ---------- */
+let peer, conexoes = new Set(), imagens = [], cena = null, urlPrevia;
+
+function mostrarTelaDe(id){ ['inicio','mestre','jogador'].forEach(s => $(s).hidden = s !== id); }
+
+async function iniciarMestre(){
+  mostrarTelaDe('mestre');
+  let codigo = sessionStorage.getItem('sala-mestre');
+  if (!codigo){
+    codigo = Array.from(crypto.getRandomValues(new Uint8Array(6)), n => LETRAS[n % LETRAS.length]).join('');
+    sessionStorage.setItem('sala-mestre', codigo);
+  }
+  $('codigoSala').textContent = codigo;
+  abrirSala(codigo);
+  let salvas = [];
+  try { salvas = await banco('readonly', s => s.getAll()); } catch(e) {}
+  imagens = [...BASE, ...salvas];
+  desenharGaleria();
+}
+
+function abrirSala(codigo){
+  peer = new Peer(PREFIXO + codigo, opcoes);
+  peer.on('open', contar);
+  peer.on('connection', c => {
+    c.on('open', () => { conexoes.add(c); contar(); enviar(c); });
+    c.on('close', () => { conexoes.delete(c); contar(); });
+    c.on('error', () => { conexoes.delete(c); contar(); });
+    // O mestre ignora tudo o que os jogadores enviam: eles só assistem.
+  });
+  peer.on('disconnected', () => setTimeout(() => !peer.destroyed && peer.reconnect(), 2000));
+  peer.on('error', e => {
+    if (e.type === 'unavailable-id'){          // acontece logo após recarregar a página
+      $('contador').textContent = 'Reabrindo a sala...';
+      peer.destroy(); setTimeout(() => abrirSala(codigo), 3000);
+    } else $('contador').textContent = 'Problema de conexão (' + e.type + ')';
+  });
+}
+
+function contar(){
+  const n = conexoes.size;
+  $('contador').textContent = n === 1 ? '1 jogador na sala' : n + ' jogadores na sala';
+}
+
+async function enviar(c){
+  const atual = cena;
+  const dados = atual ? await atual.blob.arrayBuffer() : null;
+  if (atual !== cena || !c.open) return;       // a cena mudou enquanto preparava
+  c.send(atual ? {tipo:'cena', dados, mime:atual.blob.type} : {tipo:'apagar'});
+}
+
+function projetar(img){
+  cena = img;
+  if (urlPrevia) URL.revokeObjectURL(urlPrevia);
+  if (img){
+    const el = new Image(); el.alt = img.nome;
+    el.src = urlPrevia = URL.createObjectURL(img.blob);
+    $('previa').replaceChildren(el);
+  } else {
+    urlPrevia = null;
+    $('previa').innerHTML = '<span class="suave">Tela apagada</span>';
+  }
+  document.querySelectorAll('.item').forEach(i => i.classList.toggle('ativa', i.dataset.id === img?.id));
+  conexoes.forEach(enviar);
+}
+
+function desenharGaleria(){
+  $('galeria').querySelectorAll('img').forEach(i => URL.revokeObjectURL(i.src));
+  $('galeria').replaceChildren(...imagens.map(img => {
+    const caixa = document.createElement('div');
+    caixa.className = 'item' + (cena?.id === img.id ? ' ativa' : '');
+    caixa.dataset.id = img.id;
+    const botao = document.createElement('button');
+    const mini = new Image(); mini.src = URL.createObjectURL(img.blob); mini.alt = '';
+    const nome = document.createElement('span'); nome.textContent = img.nome;
+    botao.append(mini, nome);
+    botao.onclick = () => projetar(img);
+    caixa.append(botao);
+    if (!img.fixa){
+      const x = document.createElement('button');
+      x.className = 'remover'; x.textContent = '×'; x.title = 'Remover ' + img.nome;
+      x.onclick = async () => {
+        try { await banco('readwrite', s => s.delete(img.id)); } catch(e) {}
+        imagens = imagens.filter(i => i !== img);
+        if (cena === img) projetar(null);
+        desenharGaleria();
+      };
+      caixa.append(x);
+    }
+    return caixa;
+  }));
+}
+
+// Reduz imagens grandes para chegarem rápido aos jogadores
+async function reduzir(arquivo){
+  const bmp = await createImageBitmap(arquivo);
+  const escala = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+  const tela = document.createElement('canvas');
+  tela.width = Math.round(bmp.width * escala); tela.height = Math.round(bmp.height * escala);
+  tela.getContext('2d').drawImage(bmp, 0, 0, tela.width, tela.height);
+  return new Promise((ok, erro) => tela.toBlob(b => b ? ok(b) : erro(), 'image/webp', .85));
+}
+
+$('adicionar').onclick = () => $('arquivos').click();
+$('arquivos').onchange = async e => {
+  const falhas = [];
+  for (const arq of e.target.files){
+    try {
+      const img = {id: Date.now() + '-' + Math.random().toString(36).slice(2), nome: arq.name.replace(/\.[^.]+$/, ''), blob: await reduzir(arq)};
+      imagens.push(img);
+      try { await banco('readwrite', s => s.put(img)); } catch(err) {}
+    } catch(err) { falhas.push(arq.name); }
+  }
+  e.target.value = '';
+  desenharGaleria();
+  if (falhas.length) alert('Não consegui abrir: ' + falhas.join(', '));
+};
+$('apagar').onclick = () => projetar(null);
+$('copiar').onclick = async () => {
+  const link = location.href.split(/[?#]/)[0] + '?sala=' + $('codigoSala').textContent;
+  try { await navigator.clipboard.writeText(link); $('copiar').textContent = 'Link copiado!'; }
+  catch(e) { prompt('Copie o link:', link); }
+  setTimeout(() => $('copiar').textContent = 'Copiar link para jogadores', 2000);
+};
+
+/* ---------- Jogador ---------- */
+let urlCena, tentativa, troca = 0;
+const DURACAO_FADE = 800;   // em milissegundos: aumente para uma transição mais lenta
+
+// Fade out da cena atual e, se houver uma nova, fade in dela. blob = null apaga a tela.
+async function trocarCena(blob){
+  const minha = ++troca, tela = $('tela');
+  const opacidade = Number(getComputedStyle(tela).opacity);
+  tela.classList.remove('visivel');
+  if (opacidade > 0) await new Promise(ok => setTimeout(ok, DURACAO_FADE));
+  if (minha !== troca || !blob) return;       // outra troca chegou no meio do caminho
+  if (urlCena) URL.revokeObjectURL(urlCena);
+  tela.src = urlCena = URL.createObjectURL(blob);
+  try { await tela.decode(); } catch(e) {}
+  if (minha === troca) tela.classList.add('visivel');
+}
+$('tela').style.setProperty('--fade', DURACAO_FADE + 'ms');
+
+function entrar(codigo){
+  mostrarTelaDe('jogador');
+  peer = new Peer(opcoes);
+  peer.on('open', () => conectar(codigo));
+  peer.on('disconnected', () => setTimeout(() => !peer.destroyed && peer.reconnect(), 2000));
+  peer.on('error', e => {
+    status(e.type === 'peer-unavailable' ? 'Sala ' + codigo + ' não encontrada. Tentando de novo...' : 'Problema de conexão. Tentando de novo...');
+    repetir(codigo);
+  });
+}
+function status(texto, ok){ $('status').textContent = texto; $('status').className = ok ? 'ok' : ''; }
+function repetir(codigo){
+  clearTimeout(tentativa);
+  tentativa = setTimeout(() => conectar(codigo), 3000);
+}
+let conexao;
+function conectar(codigo){
+  if (peer.disconnected) return repetir(codigo);
+  if (conexao) { const velha = conexao; conexao = null; velha.close(); }
+  const c = conexao = peer.connect(PREFIXO + codigo, {reliable:true});
+  c.on('open', () => { clearTimeout(tentativa); status('Na sala ' + codigo, true); });
+  c.on('data', m => {
+    if (m.tipo === 'cena') trocarCena(new Blob([m.dados], {type:m.mime}));
+    else if (m.tipo === 'apagar') trocarCena(null);
+  });
+  c.on('close', () => {
+    if (c !== conexao) return;
+    status('O mestre saiu. Aguardando ele voltar...');
+    trocarCena(null);
+    repetir(codigo);
+  });
+}
+$('telaCheia').onclick = () => $('jogador').requestFullscreen?.();
+
+/* ---------- Início ---------- */
+const salaDoLink = (new URLSearchParams(location.search).get('sala') || '').toUpperCase();
+$('criar').onclick = () => { if (window.Peer) iniciarMestre(); else semRede(); };
+$('formEntrar').onsubmit = e => {
+  e.preventDefault();
+  const codigo = $('codigoEntrada').value.trim().toUpperCase();
+  if (codigo.length !== 6) return $('aviso').textContent = 'O código tem 6 caracteres.';
+  if (window.Peer) entrar(codigo); else semRede();
+};
+function semRede(){ $('aviso').textContent = 'Não foi possível carregar a conexão. Verifique a internet e recarregue.'; }
+if (salaDoLink) $('codigoEntrada').value = salaDoLink;
+</script>
+</body>
+</html>
